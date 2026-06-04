@@ -1,1 +1,3 @@
 # jira-plan-manager
+
+Tool to manage a jira plan for a team locally.  Uses a JQL query to seed the root level plan and fetches any existing children as descendents.  Allows picking (and saving) desired default and custom fields for each issuetype.  Shows nested hirachery of issues growing from seed JQL query.  Allows easy creation of child issues from root issues (setting to control via parent/child or epic link).  Allows editing chosen fields locally.  Allows importing and exporting from CSV / XLSX.
