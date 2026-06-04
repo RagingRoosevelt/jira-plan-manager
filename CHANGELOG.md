@@ -1,0 +1,62 @@
+# Changelog
+
+## [Unreleased]
+
+### Added
+- **Project key setting** — project key is now entered directly in settings rather than parsed from JQL
+- **Named JQL queries** — define multiple named queries and switch between them via a dropdown in the toolbar
+- **Board selection** — configure which Jira boards to use for sprint lookups, with server-side search to find boards by name
+- **Sprint dropdown** — sprint fields render as dropdowns populated from active/future sprints of configured boards
+- **Program Increment dropdown** — custom select fields (type: option) are auto-detected and rendered as dropdowns with full option lists
+- **Priority dropdown** — filtered by the project's priority scheme
+- **Status dropdown** — filtered per issue type using project-specific statuses
+- **User picker with search** — assignee/reporter fields show display names and support type-ahead search against Jira's user directory
+- **Required field indicators** — fields required for issue creation are shown in bold with an asterisk, fetched from createmeta endpoint
+- **Field order configuration** — new wizard page to set display order of fields, shared across all issue types
+- **Custom field ID tooltips** — hovering over a field label shows its Jira field ID
+- **Open in Browser button** — detail panel includes a button to open the selected issue in a browser
+- **Single-issue refresh** — right-click context menu option to refresh just one issue from Jira
+- **Loading spinners** — progress dialogs showing current issue during refresh and upload operations
+- **Keyboard interrupt handling** — app responds correctly to Ctrl+C
+- **UI state persistence** — window size, splitter positions, and column widths are saved and restored between sessions
+- **Unassigned display** — user fields with no value show "Unassigned" in grey italic
+- **Create child dialog** — single dialog with issue type dropdown and summary field; remembers last-used issue type
+- **Deletion strikethrough** — issues marked for deletion show with strikethrough text in the tree
+
+### Changed
+- **Upload no longer triggers full refresh** — after uploading, only affected issues are re-fetched from Jira
+- **Created issues get real keys** — after upload, temp keys (NEW-1) are replaced with actual Jira keys in the tree and state
+- **Tree preserves expand state** — creating or deleting child issues no longer collapses the tree
+- **Epic Link field auto-detected** — uses the `gh-epic-link` custom type to find the correct field ID for the instance
+- **Child issue discovery** — always tries both `parent` and `Epic Link` JQL to find descendants
+- **TOML escaping** — config values containing quotes are properly escaped
+- **Detail panel rebuilt cleanly** — form is recreated on each selection to avoid Qt layout corruption
+- **Field values from Jira** — requests all configured fields when searching issues
+- **Config saves field IDs** — field selections store Jira field IDs (not display names) for correct matching
+- **Create issues unassigned** — new issues explicitly set assignee to null to avoid auto-assignment
+- **Multiline fields** — description and acceptance criteria fields show a minimum of 5 lines
+
+### Fixed
+- **PyQt6 import crash** — resolved by downgrading from Python 3.14 alpha to 3.13 stable
+- **TOML parsing errors** — top-level keys are now written before table sections to avoid scoping issues
+- **Wizard saves on cancel** — partial config is preserved when abandoning the wizard mid-way
+- **Field search preserves selections** — filtering the field list no longer resets checked items
+- **Empty response handling** — PUT/DELETE requests returning no body no longer crash the JSON parser
+- **Connection error details** — test connection and upload errors now show full Jira error messages
+- **URL scheme auto-prepend** — bare hostnames get `https://` prepended automatically
+- **Bearer auth for Data Center** — uses personal access token with Bearer header instead of Basic auth
+
+## [0.1.0] — 2026-06-04
+
+### Added
+- Initial project scaffold with PyQt6 desktop application
+- Two-pane UI: tree view (key + summary) on left, editable detail panel on right
+- First-run setup wizard: server connection, JQL query, field selection, link type preferences
+- Jira integration: Cloud (REST v3) and Data Center (REST v2) support
+- Issue hierarchy: fetch root issues via JQL, discover children recursively
+- Local state management: edit fields, create children, mark deletions — all local until explicit upload
+- Upload confirmation dialog showing all pending changes before push
+- CSV and XLSX import/export with parent-child ordering
+- Field selection with searchable lists, built-in fields sorted to top, custom field IDs shown
+- Context menu on tree: create child issue, delete issue
+- pytest test suite covering config, import/export, and state management

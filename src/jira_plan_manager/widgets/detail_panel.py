@@ -45,6 +45,7 @@ class DetailPanel(QWidget):
         self._field_names: dict[str, str] = {}
         self._field_types: dict[str, str] = {}
         self._field_custom_types: dict[str, str] = {}
+        self._required_fields: dict[str, set[str]] = {}
         self._user_search_func = None
 
     def set_base_url(self, url: str) -> None:
@@ -60,6 +61,9 @@ class DetailPanel(QWidget):
 
     def set_field_custom_types(self, custom_types: dict[str, str]) -> None:
         self._field_custom_types = custom_types
+
+    def set_required_fields(self, required: dict[str, set[str]]) -> None:
+        self._required_fields = required
 
     def set_user_search_func(self, func) -> None:
         self._user_search_func = func
@@ -97,12 +101,17 @@ class DetailPanel(QWidget):
         self._form.addRow("Summary:", self._summary_edit)
 
         avs = allowed_values or {}
+        type_required = self._required_fields.get(issue.issue_type, set())
         for field_id in editable_fields:
             value = issue.fields.get(field_id, "")
             display_value = self._format_value(value)
             label_text = self._field_names.get(field_id, field_id)
-            field_label = QLabel(f"{label_text}:")
+            is_required = field_id in type_required
+            label_suffix = " *:" if is_required else ":"
+            field_label = QLabel(f"{label_text}{label_suffix}")
             field_label.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Fixed)
+            if is_required:
+                field_label.setStyleSheet("font-weight: bold;")
             if field_id != label_text:
                 field_label.setToolTip(field_id)
             field_type = self._field_types.get(field_id, "")
@@ -117,12 +126,14 @@ class DetailPanel(QWidget):
             elif field_avs:
                 widget = QComboBox()
                 widget.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+                widget.addItem("(None)", None)
                 for av in field_avs:
                     widget.addItem(av.get("name", ""), av)
                 current_name = self._format_value(value)
-                idx = widget.findText(current_name)
-                if idx >= 0:
-                    widget.setCurrentIndex(idx)
+                if current_name:
+                    idx = widget.findText(current_name)
+                    if idx >= 0:
+                        widget.setCurrentIndex(idx)
                 widget.currentIndexChanged.connect(
                     lambda _idx, fn=field_id, w=widget: self._on_combo_changed(fn, w)
                 )
@@ -176,13 +187,16 @@ class DetailPanel(QWidget):
         if not self._current_key:
             return
         data = widget.currentData()
+        if data is None:
+            self.field_changed.emit(self._current_key, field_name, None)
+            return
         field_type = self._field_types.get(field_name, "")
         custom_type = self._field_custom_types.get(field_name, "")
         if "sprint" in custom_type.lower():
-            value = int(data["id"]) if data and data.get("id") else None
+            value = int(data["id"]) if data.get("id") else None
         elif field_type == "option":
-            value = {"value": data["id"]} if data and data.get("id") else None
-        elif data and data.get("id"):
+            value = {"value": data["id"]} if data.get("id") else None
+        elif data.get("id"):
             value = {"id": data["id"]}
         else:
             value = widget.currentText()

@@ -6,6 +6,7 @@ from jira_plan_manager.models.config import (
     JiraServerConfig,
     LinkStrategy,
     LinkTypePreference,
+    SavedQuery,
     ServerType,
 )
 from jira_plan_manager.services.config_service import ConfigService
@@ -22,7 +23,8 @@ def test_save_and_load_roundtrip():
             api_token="secret123",
             server_type=ServerType.CLOUD,
         ),
-        jql_query='project = TEST AND type = Epic',
+        project_key="TEST",
+        queries=[SavedQuery(name="Default", jql='type = Epic ORDER BY rank')],
         selected_fields={"Epic": ["summary", "priority"], "Task": ["summary"]},
         link_preferences=[
             LinkTypePreference(
@@ -40,6 +42,8 @@ def test_save_and_load_roundtrip():
 
     assert loaded.server.url == "https://test.atlassian.net"
     assert loaded.server.server_type == ServerType.CLOUD
-    assert loaded.jql_query == 'project = TEST AND type = Epic'
+    assert loaded.project_key == "TEST"
+    assert loaded.jql_query == 'type = Epic ORDER BY rank'
+    assert loaded.queries[0].name == "Default"
     assert "Epic" in loaded.selected_fields
     assert loaded.link_preferences[0].strategy == LinkStrategy.EPIC_LINK

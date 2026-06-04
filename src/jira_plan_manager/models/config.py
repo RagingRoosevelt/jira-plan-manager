@@ -30,10 +30,29 @@ class LinkTypePreference:
 
 
 @dataclass
+class SavedQuery:
+    name: str = ""
+    jql: str = ""
+
+
+@dataclass
 class AppConfig:
     server: JiraServerConfig = field(default_factory=JiraServerConfig)
-    jql_query: str = ""
+    project_key: str = ""
+    queries: list[SavedQuery] = field(default_factory=list)
+    active_query_index: int = 0
     selected_fields: dict[str, list[str]] = field(default_factory=dict)
     field_order: list[str] = field(default_factory=list)
     board_ids: list[int] = field(default_factory=list)
     link_preferences: list[LinkTypePreference] = field(default_factory=list)
+
+    @property
+    def active_query(self) -> SavedQuery | None:
+        if 0 <= self.active_query_index < len(self.queries):
+            return self.queries[self.active_query_index]
+        return None
+
+    @property
+    def jql_query(self) -> str:
+        q = self.active_query
+        return q.jql if q else ""

@@ -1,12 +1,18 @@
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
+from PyQt6.QtCore import QByteArray, QSettings
 from PyQt6.QtWidgets import (
+    QComboBox,
+    QDialog,
+    QDialogButtonBox,
     QFileDialog,
+    QFormLayout,
     QHBoxLayout,
     QInputDialog,
+    QLabel,
+    QLineEdit,
     QMainWindow,
     QMessageBox,
     QPushButton,
@@ -43,6 +49,7 @@ class MainWindow(QMainWindow):
 
         self._setup_ui()
         self._setup_menu()
+        self._restore_ui_state()
         self._load_config()
 
     def _setup_ui(self) -> None:
@@ -52,6 +59,10 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(4, 4, 4, 4)
 
         toolbar = QHBoxLayout()
+        toolbar.addWidget(QLabel("Query:"))
+        self._query_combo = QComboBox()
+        self._query_combo.currentIndexChanged.connect(self._on_query_changed)
+        toolbar.addWidget(self._query_combo)
         self._refresh_btn = QPushButton("Refresh from Jira")
         self._refresh_btn.clicked.connect(self._refresh)
         self._upload_btn = QPushButton("Upload Changes")
@@ -61,17 +72,18 @@ class MainWindow(QMainWindow):
         toolbar.addStretch()
         layout.addLayout(toolbar)
 
-        splitter = QSplitter()
+        self._splitter = QSplitter()
         self._tree_panel = TreePanel()
         self._detail_panel = DetailPanel()
-        splitter.addWidget(self._tree_panel)
-        splitter.addWidget(self._detail_panel)
-        splitter.setSizes([350, 850])
-        layout.addWidget(splitter)
+        self._splitter.addWidget(self._tree_panel)
+        self._splitter.addWidget(self._detail_panel)
+        self._splitter.setSizes([350, 850])
+        layout.addWidget(self._splitter)
 
         self._tree_panel.issue_selected.connect(self._on_issue_selected)
         self._tree_panel.create_child_requested.connect(self._on_create_child)
         self._tree_panel.delete_requested.connect(self._on_delete)
+        self._tree_panel.refresh_requested.connect(self._on_refresh_single)
         self._detail_panel.field_changed.connect(self._on_field_changed)
         self._detail_panel.summary_changed.connect(self._on_summary_changed)
 
@@ -88,6 +100,28 @@ class MainWindow(QMainWindow):
         file_menu.addSeparator()
         file_menu.addAction("E&xit", self.close)
 
+    def _restore_ui_state(self) -> None:
+        settings = QSettings("JiraPlanManager", "JiraPlanManager")
+        geometry = settings.value("geometry")
+        if geometry:
+            self.restoreGeometry(geometry)
+        splitter_state = settings.value("splitter")
+        if splitter_state:
+            self._splitter.restoreState(splitter_state)
+        tree_col0 = settings.value("tree_col0_width")
+        if tree_col0:
+            self._tree_panel._tree.setColumnWidth(0, int(tree_col0))
+
+    def _save_ui_state(self) -> None:
+        settings = QSettings("JiraPlanManager", "JiraPlanManager")
+        settings.setValue("geometry", self.saveGeometry())
+        settings.setValue("splitter", self._splitter.saveState())
+        settings.setValue("tree_col0_width", self._tree_panel._tree.columnWidth(0))
+
+    def closeEvent(self, event) -> None:
+        self._save_ui_state()
+        super().closeEvent(event)
+
     def _load_config(self) -> None:
         if not self._config_service.config_exists:
             self._run_wizard()
@@ -98,10 +132,13 @@ class MainWindow(QMainWindow):
                 self._jira = JiraService(self._config)
                 self._jira.load_field_names()
                 self._load_field_metadata()
+                self._jira.load_required_fields(self._config.project_key)
                 self._detail_panel.set_field_names(self._jira.field_names)
                 self._detail_panel.set_field_types(self._jira.field_types)
                 self._detail_panel.set_field_custom_types(self._jira.field_custom_types)
+                self._detail_panel.set_required_fields(self._jira.required_fields)
                 self._detail_panel.set_user_search_func(self._jira.search_users)
+                self._populate_query_combo()
                 self._refresh()
             else:
                 self._run_wizard()
@@ -109,7 +146,7 @@ class MainWindow(QMainWindow):
     def _config_is_usable(self) -> bool:
         if not self._config:
             return False
-        return bool(self._config.server.url and self._config.jql_query)
+        return bool(self._config.server.url and self._config.project_key and self._config.queries)
 
     def _run_wizard(self) -> None:
         wizard = SetupWizard(self, config=self._config)
@@ -123,17 +160,36 @@ class MainWindow(QMainWindow):
             self._jira = JiraService(self._config)
             self._jira.load_field_names()
             self._load_field_metadata()
+            self._jira.load_required_fields(self._config.project_key)
             self._detail_panel.set_field_names(self._jira.field_names)
             self._detail_panel.set_field_types(self._jira.field_types)
+            self._detail_panel.set_field_custom_types(self._jira.field_custom_types)
+            self._detail_panel.set_required_fields(self._jira.required_fields)
             self._detail_panel.set_user_search_func(self._jira.search_users)
+            self._populate_query_combo()
             self._refresh()
+
+    def _populate_query_combo(self) -> None:
+        self._query_combo.blockSignals(True)
+        self._query_combo.clear()
+        if self._config:
+            for q in self._config.queries:
+                self._query_combo.addItem(q.name or q.jql[:40])
+            self._query_combo.setCurrentIndex(self._config.active_query_index)
+        self._query_combo.blockSignals(False)
+
+    def _on_query_changed(self, index: int) -> None:
+        if not self._config or index < 0:
+            return
+        self._config.active_query_index = index
+        self._config_service.save(self._config)
+        self._refresh()
 
     def _load_field_metadata(self) -> None:
         if not self._jira or not self._config:
             return
-        match = re.search(r'project\s*=\s*(\w+)', self._config.jql_query, re.IGNORECASE)
-        if match:
-            self._jira.load_field_metadata(match.group(1), self._config.jql_query)
+        if self._config.project_key:
+            self._jira.load_field_metadata(self._config.project_key, self._config.jql_query)
 
     def _refresh(self) -> None:
         if not self._jira or not self._config:
@@ -166,6 +222,8 @@ class MainWindow(QMainWindow):
         QMessageBox.critical(self, "Error", f"Failed to fetch issues:\n{error}")
 
     def _on_issue_selected(self, key: str) -> None:
+        if key == self._detail_panel._current_key:
+            return
         issue = self._state.issues.get(key)
         if not issue or not self._config:
             return
@@ -190,19 +248,38 @@ class MainWindow(QMainWindow):
             self._tree_panel.refresh_item(issue)
 
     def _on_create_child(self, parent_key: str) -> None:
-        summary, ok = QInputDialog.getText(
-            self, "Create Child Issue", "Summary:"
-        )
-        if not ok or not summary:
-            return
+        dialog = QDialog(self)
+        dialog.setWindowTitle("Create Child Issue")
+        form = QFormLayout(dialog)
+
         issue_types = list(self._config.selected_fields.keys()) if self._config else ["Task"]
-        issue_type, ok = QInputDialog.getItem(
-            self, "Create Child Issue", "Issue Type:", issue_types, 0, False
+        type_combo = QComboBox()
+        type_combo.addItems(issue_types)
+        last = getattr(self, "_last_create_type", "")
+        if last and last in issue_types:
+            type_combo.setCurrentText(last)
+        form.addRow("Issue Type:", type_combo)
+
+        summary_edit = QLineEdit()
+        summary_edit.setMinimumWidth(300)
+        form.addRow("Summary:", summary_edit)
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
         )
-        if not ok or not issue_type:
+        buttons.accepted.connect(dialog.accept)
+        buttons.rejected.connect(dialog.reject)
+        form.addRow(buttons)
+
+        if dialog.exec() != QDialog.DialogCode.Accepted:
             return
-        self._state.create_child(parent_key, issue_type, summary)
-        self._tree_panel.load_issues(self._state.get_root_issues())
+        summary = summary_edit.text().strip()
+        issue_type = type_combo.currentText()
+        if not summary:
+            return
+        self._last_create_type = issue_type
+        child = self._state.create_child(parent_key, issue_type, summary)
+        self._tree_panel.add_child_item(child, parent_key)
 
     def _on_delete(self, key: str) -> None:
         reply = QMessageBox.question(
@@ -212,9 +289,44 @@ class MainWindow(QMainWindow):
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
         )
         if reply == QMessageBox.StandardButton.Yes:
+            was_new = key.startswith("NEW-")
             self._state.mark_deleted(key)
-            self._tree_panel.load_issues(self._state.get_root_issues())
-            self._detail_panel.clear()
+            if was_new:
+                if item := self._tree_panel._key_to_item.get(key):
+                    parent_item = item.parent()
+                    if parent_item:
+                        parent_item.removeChild(item)
+                    else:
+                        idx = self._tree_panel._tree.indexOfTopLevelItem(item)
+                        if idx >= 0:
+                            self._tree_panel._tree.takeTopLevelItem(idx)
+                    del self._tree_panel._key_to_item[key]
+            else:
+                if item := self._tree_panel._key_to_item.get(key):
+                    font = item.font(0)
+                    font.setStrikeOut(True)
+                    item.setFont(0, font)
+                    item.setFont(1, font)
+            if self._detail_panel._current_key == key:
+                self._detail_panel.clear()
+
+    def _on_refresh_single(self, key: str) -> None:
+        if not self._jira or key.startswith("NEW-"):
+            return
+        try:
+            issues = self._jira.fetch_issues_by_keys([key])
+            if issues:
+                issue = issues[0]
+                existing = self._state.issues.get(key)
+                if existing:
+                    existing.summary = issue.summary
+                    existing.fields = issue.fields
+                    self._tree_panel.refresh_item(existing)
+                    if self._detail_panel._current_key == key:
+                        self._detail_panel._current_key = None
+                        self._on_issue_selected(key)
+        except Exception as e:
+            QMessageBox.critical(self, "Error", f"Failed to refresh {key}:\n{e}")
 
     def _upload(self) -> None:
         if not self._state.has_pending_changes:
@@ -241,13 +353,63 @@ class MainWindow(QMainWindow):
         self._upload_worker.start()
         self._progress.show()
 
-    def _on_upload_done(self) -> None:
+    def _on_upload_done(self, result: list) -> None:
         self._progress.close()
         self._refresh_btn.setEnabled(True)
         self._upload_btn.setEnabled(True)
         self._state.clear_pending()
+        refreshed, deleted_keys, created_key_map = result
+
+        for old_key, new_key in created_key_map.items():
+            if old_key in self._state.issues:
+                issue = self._state.issues.pop(old_key)
+                issue.key = new_key
+                self._state.issues[new_key] = issue
+                if old_key in self._tree_panel._key_to_item:
+                    item = self._tree_panel._key_to_item.pop(old_key)
+                    item.setText(0, new_key)
+                    item.setData(0, 256, new_key)
+                    self._tree_panel._key_to_item[new_key] = item
+                if issue.parent_key and issue.parent_key in self._state.issues:
+                    parent = self._state.issues[issue.parent_key]
+                    for i, child in enumerate(parent.children):
+                        if child.key == new_key or child is issue:
+                            parent.children[i] = issue
+                            break
+        for key in deleted_keys:
+            if key in self._state.issues:
+                issue = self._state.issues[key]
+                self._state._remove_from_tree(issue)
+                del self._state.issues[key]
+            if item := self._tree_panel._key_to_item.get(key):
+                parent_item = item.parent()
+                if parent_item:
+                    parent_item.removeChild(item)
+                else:
+                    idx = self._tree_panel._tree.indexOfTopLevelItem(item)
+                    if idx >= 0:
+                        self._tree_panel._tree.takeTopLevelItem(idx)
+                del self._tree_panel._key_to_item[key]
+        for issue in refreshed:
+            existing = self._state.issues.get(issue.key)
+            if existing:
+                existing.summary = issue.summary
+                existing.fields = issue.fields
+                self._tree_panel.refresh_item(existing)
+            else:
+                if issue.parent_key and issue.parent_key in self._state.issues:
+                    parent = self._state.issues[issue.parent_key]
+                    parent.children = [c for c in parent.children if c.key != issue.key]
+                    parent.children.append(issue)
+                self._state.issues[issue.key] = issue
+                self._tree_panel.add_child_item(issue, issue.parent_key or "")
+        current_key = self._detail_panel._current_key
+        if current_key and current_key in deleted_keys:
+            self._detail_panel.clear()
+        elif current_key and current_key in self._state.issues:
+            self._detail_panel._current_key = None
+            self._on_issue_selected(current_key)
         QMessageBox.information(self, "Upload", "Changes uploaded successfully.")
-        self._refresh()
 
     def _on_upload_error(self, error: str) -> None:
         self._progress.close()

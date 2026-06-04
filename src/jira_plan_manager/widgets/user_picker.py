@@ -51,14 +51,22 @@ class UserPicker(QWidget):
         if user:
             display = user.get("displayName", user.get("name", ""))
             self._edit.setText(display)
+            self._edit.setStyleSheet("")
         else:
-            self._edit.setText("")
+            self._edit.setText("Unassigned")
+            self._edit.setStyleSheet("color: gray; font-style: italic;")
         self._suppressing = False
 
     def _on_text_changed(self, text: str) -> None:
         if self._suppressing:
             return
         if not self._edit.hasFocus():
+            return
+        self._edit.setStyleSheet("")
+        if text == "Unassigned":
+            self._suppressing = True
+            self._edit.clear()
+            self._suppressing = False
             return
         if len(text) >= 2:
             self._debounce.start()

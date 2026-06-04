@@ -124,26 +124,125 @@ class ServerPage(QWizardPage):
 class JqlPage(QWizardPage):
     def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
-        self.setTitle("JQL Query")
-        self.setSubTitle("Define the JQL query that seeds your plan's root issues.")
+        self.setTitle("Project & Queries")
+        self.setSubTitle("Set the project key and define named JQL queries for seeding plans.")
 
         layout = QVBoxLayout(self)
-        layout.addWidget(QLabel("JQL Query:"))
+
+        from PyQt6.QtWidgets import QHBoxLayout as HBox
+
+        proj_row = HBox()
+        proj_row.addWidget(QLabel("Project Key:"))
+        self._project_key = QLineEdit()
+        self._project_key.setPlaceholderText("MYPROJ")
+        proj_row.addWidget(self._project_key)
+        layout.addLayout(proj_row)
+
+        layout.addWidget(QLabel("Saved Queries:"))
+        self._query_list = QListWidget()
+        self._query_list.currentRowChanged.connect(self._on_query_selected)
+        layout.addWidget(self._query_list)
+
+        btn_row = HBox()
+        self._add_btn = QPushButton("Add")
+        self._add_btn.clicked.connect(self._add_query)
+        self._remove_btn = QPushButton("Remove")
+        self._remove_btn.clicked.connect(self._remove_query)
+        btn_row.addWidget(self._add_btn)
+        btn_row.addWidget(self._remove_btn)
+        btn_row.addStretch()
+        layout.addLayout(btn_row)
+
+        name_row = HBox()
+        name_row.addWidget(QLabel("Name:"))
+        self._name_edit = QLineEdit()
+        self._name_edit.textChanged.connect(self._on_name_changed)
+        name_row.addWidget(self._name_edit)
+        layout.addLayout(name_row)
+
+        layout.addWidget(QLabel("JQL:"))
         self._jql = QTextEdit()
         self._jql.setMaximumHeight(80)
-        self._jql.setPlaceholderText('project = MYPROJ AND type = Epic ORDER BY rank ASC')
+        self._jql.setPlaceholderText("type = Epic AND statusCategory != Done ORDER BY rank ASC")
+        self._jql.textChanged.connect(self._on_jql_changed)
         layout.addWidget(self._jql)
 
+        self._queries: list[dict] = []
+        self._suppressing = False
+
     def load_config(self, config: AppConfig) -> None:
-        self._jql.setPlainText(config.jql_query)
+        self._project_key.setText(config.project_key)
+        self._queries = [{"name": q.name, "jql": q.jql} for q in config.queries]
+        self._rebuild_list()
+
+    def _rebuild_list(self) -> None:
+        self._suppressing = True
+        self._query_list.clear()
+        for q in self._queries:
+            self._query_list.addItem(q["name"] or "(unnamed)")
+        if self._queries:
+            self._query_list.setCurrentRow(0)
+        self._suppressing = False
+        self._on_query_selected(self._query_list.currentRow())
+
+    def _on_query_selected(self, row: int) -> None:
+        if self._suppressing or row < 0 or row >= len(self._queries):
+            self._name_edit.clear()
+            self._jql.clear()
+            return
+        self._suppressing = True
+        self._name_edit.setText(self._queries[row]["name"])
+        self._jql.setPlainText(self._queries[row]["jql"])
+        self._suppressing = False
+
+    def _on_name_changed(self, text: str) -> None:
+        if self._suppressing:
+            return
+        row = self._query_list.currentRow()
+        if 0 <= row < len(self._queries):
+            self._queries[row]["name"] = text
+            item = self._query_list.item(row)
+            if item:
+                item.setText(text or "(unnamed)")
+
+    def _on_jql_changed(self) -> None:
+        if self._suppressing:
+            return
+        row = self._query_list.currentRow()
+        if 0 <= row < len(self._queries):
+            self._queries[row]["jql"] = self._jql.toPlainText().strip()
+
+    def _add_query(self) -> None:
+        self._queries.append({"name": "", "jql": ""})
+        self._rebuild_list()
+        self._query_list.setCurrentRow(len(self._queries) - 1)
+
+    def _remove_query(self) -> None:
+        row = self._query_list.currentRow()
+        if 0 <= row < len(self._queries):
+            self._queries.pop(row)
+            self._rebuild_list()
+
+    @property
+    def project_key(self) -> str:
+        return self._project_key.text().strip()
+
+    @property
+    def queries(self) -> list[dict]:
+        return list(self._queries)
 
     @property
     def jql_query(self) -> str:
-        return self._jql.toPlainText().strip()
+        if self._queries:
+            return self._queries[0].get("jql", "")
+        return ""
 
     def validatePage(self) -> bool:
-        if not self.jql_query:
-            QMessageBox.warning(self, "Required", "Please enter a JQL query.")
+        if not self.project_key:
+            QMessageBox.warning(self, "Required", "Please enter a project key.")
+            return False
+        if not self._queries:
+            QMessageBox.warning(self, "Required", "Please add at least one query.")
             return False
         return True
 
@@ -175,8 +274,6 @@ class BoardSelectionPage(QWizardPage):
         self._saved_board_ids = set(config.board_ids)
 
     def initializePage(self) -> None:
-        import re
-
         wizard = self.wizard()
         if not isinstance(wizard, SetupWizard):
             return
@@ -185,10 +282,7 @@ class BoardSelectionPage(QWizardPage):
         config = AppConfig(server=server_page.server_config)
         self._svc = JiraService(config)
 
-        project_key = None
-        match = re.search(r'project\s*=\s*(\w+)', jql_page.jql_query, re.IGNORECASE)
-        if match:
-            project_key = match.group(1)
+        project_key = jql_page.project_key
 
         try:
             boards = self._svc.search_boards(project_key=project_key or "")
@@ -297,8 +391,6 @@ class FieldSelectionPage(QWizardPage):
         self._checked_types_from_config = set(config.selected_fields.keys())
 
     def initializePage(self) -> None:
-        import re
-
         wizard = self.wizard()
         if not isinstance(wizard, SetupWizard):
             return
@@ -307,7 +399,7 @@ class FieldSelectionPage(QWizardPage):
         config = AppConfig(server=server_page.server_config)
         svc = JiraService(config)
 
-        project_key = self._extract_project_key(jql_page.jql_query)
+        project_key = jql_page.project_key
 
         try:
             if project_key:
@@ -338,12 +430,7 @@ class FieldSelectionPage(QWizardPage):
         if self._type_list.count() > 0:
             self._type_list.setCurrentRow(0)
 
-    def _extract_project_key(self, jql: str) -> str | None:
-        import re
-        match = re.search(r'project\s*=\s*(\w+)', jql, re.IGNORECASE)
-        if match:
-            return match.group(1)
-        return None
+
 
     def _populate_type_list(self, filter_text: str = "") -> None:
         self._type_list.clear()
@@ -513,6 +600,18 @@ class FieldOrderPage(QWizardPage):
         for fields in field_page.selected_fields.values():
             all_fields.update(fields)
 
+        names = getattr(self, '_field_names', {})
+        if not names:
+            server_page: ServerPage = wizard.page(0)
+            config = AppConfig(server=server_page.server_config)
+            try:
+                svc = JiraService(config)
+                for f in svc.get_fields():
+                    names[f.get("id", "")] = f.get("name", f.get("id", ""))
+                self._field_names = names
+            except Exception:
+                pass
+
         ordered = []
         for fid in self._saved_order:
             if fid in all_fields:
@@ -521,7 +620,6 @@ class FieldOrderPage(QWizardPage):
         ordered.extend(sorted(all_fields))
 
         self._list.clear()
-        names = getattr(self, '_field_names', {})
         for fid in ordered:
             display = names.get(fid, fid)
             if fid != display:
@@ -570,11 +668,16 @@ class LinkPreferencePage(QWizardPage):
         layout.addLayout(self._form)
         self._combos: dict[str, QComboBox] = {}
         self._saved_preferences: dict[str, LinkStrategy] = {}
+        self._epic_link_field: str = "customfield_10006"
 
     def load_config(self, config: AppConfig) -> None:
         self._saved_preferences = {
             lp.issue_type: lp.strategy for lp in config.link_preferences
         }
+        for lp in config.link_preferences:
+            if lp.strategy == LinkStrategy.EPIC_LINK and lp.link_field:
+                self._epic_link_field = lp.link_field
+                break
 
     def initializePage(self) -> None:
         while self._form.count():
@@ -586,6 +689,19 @@ class LinkPreferencePage(QWizardPage):
         wizard = self.wizard()
         if not isinstance(wizard, SetupWizard):
             return
+
+        server_page: ServerPage = wizard.page(0)
+        config = AppConfig(server=server_page.server_config)
+        try:
+            svc = JiraService(config)
+            fields = svc.get_fields()
+            for f in fields:
+                if f.get("schema", {}).get("custom") == "com.pyxis.greenhopper.jira:gh-epic-link":
+                    self._epic_link_field = f["id"]
+                    break
+        except Exception:
+            pass
+
         field_page: FieldSelectionPage = wizard.page(3)
         for issue_type in field_page.selected_fields:
             combo = QComboBox()
@@ -604,7 +720,7 @@ class LinkPreferencePage(QWizardPage):
                 if combo.currentIndex() == 1
                 else LinkStrategy.PARENT_SUBTASK
             )
-            field = "customfield_10014" if strategy == LinkStrategy.EPIC_LINK else "parent"
+            field = self._epic_link_field if strategy == LinkStrategy.EPIC_LINK else "parent"
             prefs.append(
                 LinkTypePreference(
                     issue_type=issue_type, strategy=strategy, link_field=field
@@ -679,7 +795,10 @@ class SetupWizard(QWizard):
 
     def _read_current_config(self) -> AppConfig:
         server = self._server_page.server_config
-        jql = self._jql_page.jql_query or self._initial_config.jql_query
+        project_key = self._jql_page.project_key or self._initial_config.project_key
+        queries_data = self._jql_page.queries
+        from ..models.config import SavedQuery
+        queries = [SavedQuery(name=q["name"], jql=q["jql"]) for q in queries_data] if queries_data else list(self._initial_config.queries)
         board_ids = self._board_page.board_ids or list(self._initial_config.board_ids)
         fields = self._field_page.selected_fields or dict(self._initial_config.selected_fields)
         order = self._order_page.field_order or list(self._initial_config.field_order)
@@ -690,7 +809,9 @@ class SetupWizard(QWizard):
 
         return AppConfig(
             server=server,
-            jql_query=jql,
+            project_key=project_key,
+            queries=queries,
+            active_query_index=self._initial_config.active_query_index,
             selected_fields=fields,
             field_order=order,
             board_ids=board_ids,

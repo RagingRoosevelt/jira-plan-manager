@@ -29,6 +29,7 @@ class JiraService:
         self._field_types: dict[str, str] = {}
         self._field_custom_types: dict[str, str] = {}
         self._field_allowed_values: dict[str, dict[str, list[dict]]] = {}
+        self._required_fields: dict[str, set[str]] = {}
 
     @property
     def field_names(self) -> dict[str, str]:
@@ -46,6 +47,10 @@ class JiraService:
     def field_allowed_values(self) -> dict[str, dict[str, list[dict]]]:
         return self._field_allowed_values
 
+    @property
+    def required_fields(self) -> dict[str, set[str]]:
+        return self._required_fields
+
     def load_field_names(self) -> None:
         try:
             fields = self.get_fields()
@@ -61,6 +66,29 @@ class JiraService:
                 f.get("id", ""): f.get("schema", {}).get("custom", "")
                 for f in fields
             }
+        except Exception:
+            pass
+
+    def load_required_fields(self, project_key: str) -> None:
+        project_key = project_key.upper()
+        try:
+            data = self._get(f"/issue/createmeta/{project_key}/issuetypes")
+            for it in data.get("values", []):
+                type_name = it.get("name", "")
+                type_id = it.get("id", "")
+                if type_name not in self._config.selected_fields:
+                    continue
+                try:
+                    fields_data = self._get(
+                        f"/issue/createmeta/{project_key}/issuetypes/{type_id}"
+                    )
+                    required = set()
+                    for f in fields_data.get("values", []):
+                        if f.get("required"):
+                            required.add(f.get("fieldId", ""))
+                    self._required_fields[type_name] = required
+                except Exception:
+                    pass
         except Exception:
             pass
 
@@ -228,19 +256,22 @@ class JiraService:
             self.fetch_descendants(child, on_progress)
 
     def create_issue(self, issue: Issue) -> str:
-        project_key = issue.parent_key.split("-")[0] if issue.parent_key else issue.key.split("-")[0]
+        project_key = self._config.project_key or (
+            issue.parent_key.split("-")[0] if issue.parent_key else issue.key.split("-")[0]
+        )
         body: dict = {
             "fields": {
-                "project": {"key": project_key},
+                "project": {"key": project_key.upper()},
                 "summary": issue.summary,
                 "issuetype": {"name": issue.issue_type},
-                **issue.fields,
+                "assignee": None,
             }
         }
         if issue.parent_key:
             pref = self._find_link_preference(issue.issue_type)
             if pref and pref.strategy == LinkStrategy.EPIC_LINK:
-                body["fields"]["customfield_10014"] = issue.parent_key
+                link_field = pref.link_field if pref.link_field else "customfield_10006"
+                body["fields"][link_field] = issue.parent_key
             else:
                 body["fields"]["parent"] = {"key": issue.parent_key}
         result = self._post("/issue", body)
@@ -248,6 +279,15 @@ class JiraService:
 
     def update_issue(self, key: str, fields: dict[str, object]) -> None:
         self._put(f"/issue/{key}", {"fields": fields})
+
+    def delete_issue(self, key: str) -> None:
+        self._request("DELETE", f"/issue/{key}")
+
+    def fetch_issues_by_keys(self, keys: list[str]) -> list[Issue]:
+        if not keys:
+            return []
+        jql = f"key in ({','.join(keys)})"
+        return self.search_issues(jql)
 
     def get_fields(self) -> list[dict]:
         return self._get("/field")

@@ -8,6 +8,7 @@ from ..models.config import (
     JiraServerConfig,
     LinkStrategy,
     LinkTypePreference,
+    SavedQuery,
     ServerType,
 )
 
@@ -52,9 +53,17 @@ class ConfigService:
                     link_field=lp.get("link_field", "parent"),
                 )
             )
+        queries = []
+        for q in data.get("queries", []):
+            queries.append(SavedQuery(name=q.get("name", ""), jql=q.get("jql", "")))
+        # Migrate old jql_query field
+        if not queries and data.get("jql_query"):
+            queries.append(SavedQuery(name="Default", jql=data["jql_query"]))
         return AppConfig(
             server=server,
-            jql_query=data.get("jql_query", ""),
+            project_key=data.get("project_key", ""),
+            queries=queries,
+            active_query_index=data.get("active_query_index", 0),
             selected_fields=data.get("selected_fields", {}),
             field_order=data.get("field_order", []),
             board_ids=[int(b) for b in data.get("board_ids", [])],
@@ -63,7 +72,8 @@ class ConfigService:
 
     def _to_toml(self, config: AppConfig) -> str:
         lines: list[str] = []
-        lines.append(f"jql_query = {self._toml_str(config.jql_query)}")
+        lines.append(f"project_key = {self._toml_str(config.project_key)}")
+        lines.append(f"active_query_index = {config.active_query_index}")
         if config.field_order:
             order_list = ", ".join(self._toml_str(f) for f in config.field_order)
             lines.append(f"field_order = [{order_list}]")
@@ -77,6 +87,11 @@ class ConfigService:
         lines.append(f"api_token = {self._toml_str(config.server.api_token)}")
         lines.append(f"server_type = {self._toml_str(config.server.server_type.name)}")
         lines.append("")
+        for q in config.queries:
+            lines.append("[[queries]]")
+            lines.append(f"name = {self._toml_str(q.name)}")
+            lines.append(f"jql = {self._toml_str(q.jql)}")
+            lines.append("")
         lines.append("[selected_fields]")
         for issue_type, fields in config.selected_fields.items():
             field_list = ", ".join(self._toml_str(f) for f in fields)

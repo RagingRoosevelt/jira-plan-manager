@@ -38,7 +38,7 @@ class RefreshWorker(QThread):
 
 class UploadWorker(QThread):
     progress = pyqtSignal(str, str)
-    finished_ok = pyqtSignal()
+    finished_ok = pyqtSignal(list)
     finished_err = pyqtSignal(str)
 
     def __init__(self, jira: JiraService, changes: list[PendingChange]) -> None:
@@ -47,16 +47,48 @@ class UploadWorker(QThread):
         self._changes = changes
 
     def run(self) -> None:
+        import urllib.error
+        import json
+
         try:
+            affected_keys: list[str] = []
+            deleted_keys: list[str] = []
+            created_key_map: dict[str, str] = {}
             for change in self._changes:
-                self.progress.emit(change.issue.key, change.issue.summary)
+                old_key = change.issue.key
+                self.progress.emit(old_key, change.issue.summary)
                 if change.change_type == ChangeType.CREATED:
                     new_key = self._jira.create_issue(change.issue)
+                    created_key_map[old_key] = new_key
                     change.issue.key = new_key
+                    affected_keys.append(new_key)
                 elif change.change_type == ChangeType.EDITED:
                     changed = change.changed_fields
                     if changed:
                         self._jira.update_issue(change.issue.key, changed)
-            self.finished_ok.emit()
+                    affected_keys.append(change.issue.key)
+                elif change.change_type == ChangeType.DELETED:
+                    self._jira.delete_issue(change.issue.key)
+                    deleted_keys.append(change.issue.key)
+            self.progress.emit("Refreshing updated issues...", "")
+            refreshed = self._jira.fetch_issues_by_keys(affected_keys)
+            self.finished_ok.emit([refreshed, deleted_keys, created_key_map])
+        except urllib.error.HTTPError as e:
+            body = ""
+            try:
+                raw = e.read().decode(errors="replace")
+                data = json.loads(raw)
+                messages = data.get("errorMessages", [])
+                errors = data.get("errors", {})
+                parts = messages + [f"{k}: {v}" for k, v in errors.items()]
+                body = "\n".join(parts) if parts else raw[:500]
+            except (json.JSONDecodeError, AttributeError):
+                body = raw[:500] if raw else ""
+            except Exception:
+                pass
+            msg = f"HTTP {e.code} {e.reason}"
+            if body:
+                msg += f"\n\n{body}"
+            self.finished_err.emit(msg)
         except Exception as e:
             self.finished_err.emit(str(e))
