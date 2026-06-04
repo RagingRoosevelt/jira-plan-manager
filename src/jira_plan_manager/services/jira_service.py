@@ -267,6 +267,10 @@ class JiraService:
                 "assignee": None,
             }
         }
+        if issue.fields:
+            for fid, val in issue.fields.items():
+                if fid not in ("issuetype", "project", "assignee") and val is not None:
+                    body["fields"][fid] = val
         if issue.parent_key:
             pref = self._find_link_preference(issue.issue_type)
             if pref and pref.strategy == LinkStrategy.EPIC_LINK:

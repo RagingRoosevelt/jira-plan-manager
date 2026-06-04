@@ -67,6 +67,7 @@ class ConfigService:
             selected_fields=data.get("selected_fields", {}),
             field_order=data.get("field_order", []),
             board_ids=[int(b) for b in data.get("board_ids", [])],
+            default_field_values=data.get("default_field_values", {}),
             link_preferences=link_prefs,
         )
 
@@ -92,6 +93,11 @@ class ConfigService:
             lines.append(f"name = {self._toml_str(q.name)}")
             lines.append(f"jql = {self._toml_str(q.jql)}")
             lines.append("")
+        if config.default_field_values:
+            lines.append("[default_field_values]")
+            for fid, val in config.default_field_values.items():
+                lines.append(f"{self._toml_key(fid)} = {self._toml_value(val)}")
+            lines.append("")
         lines.append("[selected_fields]")
         for issue_type, fields in config.selected_fields.items():
             field_list = ", ".join(self._toml_str(f) for f in fields)
@@ -113,3 +119,14 @@ class ConfigService:
         if all(c.isalnum() or c in "-_" for c in key):
             return key
         return self._toml_str(key)
+
+    def _toml_value(self, value: object) -> str:
+        if value is None:
+            return '""'
+        if isinstance(value, bool):
+            return "true" if value else "false"
+        if isinstance(value, int):
+            return str(value)
+        if isinstance(value, str):
+            return self._toml_str(value)
+        return self._toml_str(str(value))

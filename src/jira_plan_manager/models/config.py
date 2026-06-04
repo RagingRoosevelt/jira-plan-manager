@@ -44,6 +44,7 @@ class AppConfig:
     selected_fields: dict[str, list[str]] = field(default_factory=dict)
     field_order: list[str] = field(default_factory=list)
     board_ids: list[int] = field(default_factory=list)
+    default_field_values: dict[str, object] = field(default_factory=dict)
     link_preferences: list[LinkTypePreference] = field(default_factory=list)
 
     @property

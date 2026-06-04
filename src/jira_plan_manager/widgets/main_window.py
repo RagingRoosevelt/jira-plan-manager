@@ -14,6 +14,7 @@ from PyQt6.QtWidgets import (
     QLabel,
     QLineEdit,
     QMainWindow,
+    QMenu,
     QMessageBox,
     QPushButton,
     QSplitter,
@@ -27,6 +28,7 @@ from ..services.config_service import ConfigService
 from ..services.import_export_service import ImportExportService
 from ..services.jira_service import JiraService
 from ..services.state_service import StateService
+from .defaults_dialog import DefaultsDialog
 from .detail_panel import DetailPanel
 from .progress_dialog import ProgressDialog
 from .setup_wizard import SetupWizard
@@ -50,7 +52,9 @@ class MainWindow(QMainWindow):
         self._setup_ui()
         self._setup_menu()
         self._restore_ui_state()
-        self._load_config()
+
+        from PyQt6.QtCore import QTimer
+        QTimer.singleShot(0, self._load_config)
 
     def _setup_ui(self) -> None:
         central = QWidget()
@@ -59,6 +63,9 @@ class MainWindow(QMainWindow):
         layout.setContentsMargins(4, 4, 4, 4)
 
         toolbar = QHBoxLayout()
+        self._menu_btn = QPushButton("Menu")
+        self._menu_btn.clicked.connect(self._show_menu)
+        toolbar.addWidget(self._menu_btn)
         toolbar.addWidget(QLabel("Query:"))
         self._query_combo = QComboBox()
         self._query_combo.currentIndexChanged.connect(self._on_query_changed)
@@ -67,8 +74,11 @@ class MainWindow(QMainWindow):
         self._refresh_btn.clicked.connect(self._refresh)
         self._upload_btn = QPushButton("Upload Changes")
         self._upload_btn.clicked.connect(self._upload)
+        self._defaults_btn = QPushButton("Defaults")
+        self._defaults_btn.clicked.connect(self._open_defaults)
         toolbar.addWidget(self._refresh_btn)
         toolbar.addWidget(self._upload_btn)
+        toolbar.addWidget(self._defaults_btn)
         toolbar.addStretch()
         layout.addLayout(toolbar)
 
@@ -88,17 +98,19 @@ class MainWindow(QMainWindow):
         self._detail_panel.summary_changed.connect(self._on_summary_changed)
 
     def _setup_menu(self) -> None:
-        menu_bar = self.menuBar()
+        self.menuBar().hide()
 
-        file_menu = menu_bar.addMenu("&File")
-        file_menu.addAction("Import &CSV...", self._import_csv)
-        file_menu.addAction("Import &XLSX...", self._import_xlsx)
-        file_menu.addAction("Export CS&V...", self._export_csv)
-        file_menu.addAction("Export XLS&X...", self._export_xlsx)
-        file_menu.addSeparator()
-        file_menu.addAction("&Settings...", self._open_settings)
-        file_menu.addSeparator()
-        file_menu.addAction("E&xit", self.close)
+    def _show_menu(self) -> None:
+        menu = QMenu(self)
+        menu.addAction("Import CSV...", self._import_csv)
+        menu.addAction("Import XLSX...", self._import_xlsx)
+        menu.addAction("Export CSV...", self._export_csv)
+        menu.addAction("Export XLSX...", self._export_xlsx)
+        menu.addSeparator()
+        menu.addAction("Settings...", self._open_settings)
+        menu.addSeparator()
+        menu.addAction("Exit", self.close)
+        menu.exec(self._menu_btn.mapToGlobal(self._menu_btn.rect().bottomLeft()))
 
     def _restore_ui_state(self) -> None:
         settings = QSettings("JiraPlanManager", "JiraPlanManager")
@@ -279,6 +291,19 @@ class MainWindow(QMainWindow):
             return
         self._last_create_type = issue_type
         child = self._state.create_child(parent_key, issue_type, summary)
+        if self._config:
+            pref = None
+            for lp in self._config.link_preferences:
+                if lp.issue_type == issue_type:
+                    pref = lp
+                    break
+            if pref and pref.strategy.name == "EPIC_LINK":
+                child.fields[pref.link_field] = parent_key
+            if self._config.default_field_values:
+                type_fields = set(self._config.selected_fields.get(issue_type, []))
+                for fid, val in self._config.default_field_values.items():
+                    if fid in type_fields:
+                        child.fields[fid] = val
         self._tree_panel.add_child_item(child, parent_key)
 
     def _on_delete(self, key: str) -> None:
@@ -458,6 +483,37 @@ class MainWindow(QMainWindow):
             self._import_export.export_xlsx(
                 self._state.get_root_issues(), Path(path), sorted(all_fields)
             )
+
+    def _open_defaults(self) -> None:
+        if not self._config or not self._jira:
+            return
+        all_fields: list[str] = []
+        seen: set[str] = set()
+        if self._config.field_order:
+            for fid in self._config.field_order:
+                if fid not in seen:
+                    all_fields.append(fid)
+                    seen.add(fid)
+        for fields in self._config.selected_fields.values():
+            for fid in fields:
+                if fid not in seen:
+                    all_fields.append(fid)
+                    seen.add(fid)
+        avs = {}
+        for type_avs in self._jira.field_allowed_values.values():
+            for fid, options in type_avs.items():
+                if fid not in avs:
+                    avs[fid] = options
+        dialog = DefaultsDialog(
+            field_ids=all_fields,
+            field_names=self._jira.field_names,
+            allowed_values=avs,
+            current_defaults=self._config.default_field_values,
+            parent=self,
+        )
+        if dialog.exec():
+            self._config.default_field_values = dialog.defaults
+            self._config_service.save(self._config)
 
     def _open_settings(self) -> None:
         self._run_wizard()

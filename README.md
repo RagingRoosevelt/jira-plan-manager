@@ -1,3 +1,35 @@
-# jira-plan-manager
+# Jira Plan Manager
 
-Tool to manage a jira plan for a team locally.  Uses a JQL query to seed the root level plan and fetches any existing children as descendents.  Allows picking (and saving) desired default and custom fields for each issuetype.  Shows nested hirachery of issues growing from seed JQL query.  Allows easy creation of child issues from root issues (setting to control via parent/child or epic link).  Allows editing chosen fields locally.  Allows importing and exporting from CSV / XLSX.
+Desktop app for managing Jira plans locally. Fetches issues via JQL, displays them in a navigable hierarchy, and supports local editing, child issue creation, and CSV/XLSX import/export.
+
+## Features
+
+- **Two-pane UI** — tree view (key + summary) on left, editable field detail panel on right
+- **Multiple named JQL queries** — switch between saved queries via toolbar dropdown
+- **Hierarchical issue view** — fetches descendants via parent and Epic Link relationships
+- **Local editing** — edit fields, create children, mark deletions — all local until explicit upload
+- **Smart field rendering** — dropdowns for select fields (priority, status, sprint, PI), user picker with search, multiline text areas for descriptions
+- **Default field values** — configure defaults applied to all new issues
+- **Required field indicators** — bold labels with asterisks for fields required by the project
+- **Import/Export** — CSV and XLSX with parent-child ordering
+- **Jira Data Center support** — Bearer token auth, REST API v2
+
+## Requirements
+
+- Python 3.13+
+- PyQt6
+
+## Usage
+
+```
+uv run python main.py
+```
+
+On first launch, a setup wizard guides you through server connection, project key, JQL queries, board selection, field selection, field ordering, and link type preferences.
+
+## Development
+
+```
+uv sync
+uv run pytest
+```

@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.2.0] — 2026-06-04
+
 ### Added
 - **Project key setting** — project key is now entered directly in settings rather than parsed from JQL
 - **Named JQL queries** — define multiple named queries and switch between them via a dropdown in the toolbar
@@ -13,6 +15,7 @@
 - **User picker with search** — assignee/reporter fields show display names and support type-ahead search against Jira's user directory
 - **Required field indicators** — fields required for issue creation are shown in bold with an asterisk, fetched from createmeta endpoint
 - **Field order configuration** — new wizard page to set display order of fields, shared across all issue types
+- **Default field values** — configurable defaults applied to newly created issues
 - **Custom field ID tooltips** — hovering over a field label shows its Jira field ID
 - **Open in Browser button** — detail panel includes a button to open the selected issue in a browser
 - **Single-issue refresh** — right-click context menu option to refresh just one issue from Jira
@@ -20,8 +23,10 @@
 - **Keyboard interrupt handling** — app responds correctly to Ctrl+C
 - **UI state persistence** — window size, splitter positions, and column widths are saved and restored between sessions
 - **Unassigned display** — user fields with no value show "Unassigned" in grey italic
-- **Create child dialog** — single dialog with issue type dropdown and summary field; remembers last-used issue type
+- **Create child dialog** — single dialog with issue type dropdown and summary field; remembers last-used issue type; populates parent/epic link field
 - **Deletion strikethrough** — issues marked for deletion show with strikethrough text in the tree
+- **Issue deletion support** — marked issues are deleted from Jira on upload via DELETE endpoint
+- **Compact toolbar** — menu button, query selector, and action buttons all on a single row
 
 ### Changed
 - **Upload no longer triggers full refresh** — after uploading, only affected issues are re-fetched from Jira
@@ -35,6 +40,7 @@
 - **Config saves field IDs** — field selections store Jira field IDs (not display names) for correct matching
 - **Create issues unassigned** — new issues explicitly set assignee to null to avoid auto-assignment
 - **Multiline fields** — description and acceptance criteria fields show a minimum of 5 lines
+- **Deferred startup** — window appears immediately; Jira metadata loads after UI is visible
 
 ### Fixed
 - **PyQt6 import crash** — resolved by downgrading from Python 3.14 alpha to 3.13 stable
@@ -45,6 +51,7 @@
 - **Connection error details** — test connection and upload errors now show full Jira error messages
 - **URL scheme auto-prepend** — bare hostnames get `https://` prepended automatically
 - **Bearer auth for Data Center** — uses personal access token with Bearer header instead of Basic auth
+- **Re-selecting same issue** — clicking the already-selected issue no longer reloads the detail panel
 
 ## [0.1.0] — 2026-06-04
 
