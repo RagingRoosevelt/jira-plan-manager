@@ -1,9 +1,25 @@
 [project]
 name = "jira-plan-manager"
 version = "0.1.0"
-description = "Add your description here"
+description = "Desktop app for managing Jira plans locally with hierarchical issue views"
 readme = "README.md"
-requires-python = ">=3.14"
+requires-python = ">=3.13"
 dependencies = [
     "pyqt6>=6.11.0",
+    "openpyxl>=3.1.0",
 ]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[dependency-groups]
+dev = [
+    "pytest>=9.0.3",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/jira_plan_manager"]
