@@ -50,12 +50,14 @@ class UploadWorker(QThread):
         import urllib.error
         import json
 
+        current_key = ""
         try:
             affected_keys: list[str] = []
             deleted_keys: list[str] = []
             created_key_map: dict[str, str] = {}
             for change in self._changes:
                 old_key = change.issue.key
+                current_key = old_key
                 self.progress.emit(old_key, change.issue.summary)
                 if change.change_type == ChangeType.CREATED:
                     new_key = self._jira.create_issue(change.issue)
@@ -80,15 +82,25 @@ class UploadWorker(QThread):
                 data = json.loads(raw)
                 messages = data.get("errorMessages", [])
                 errors = data.get("errors", {})
-                parts = messages + [f"{k}: {v}" for k, v in errors.items()]
+                field_names = self._jira.field_names
+                parts = messages + [
+                    f"{field_names.get(k, k)} ({k}): {v}" if k in field_names and field_names[k] != k
+                    else f"{k}: {v}"
+                    for k, v in errors.items()
+                ]
                 body = "\n".join(parts) if parts else raw[:500]
             except (json.JSONDecodeError, AttributeError):
                 body = raw[:500] if raw else ""
             except Exception:
                 pass
-            msg = f"HTTP {e.code} {e.reason}"
+            msg = f"HTTP {e.code}"
+            if current_key:
+                msg += f" while uploading {current_key}"
             if body:
                 msg += f"\n\n{body}"
             self.finished_err.emit(msg)
         except Exception as e:
-            self.finished_err.emit(str(e))
+            msg = str(e)
+            if current_key:
+                msg = f"Error uploading {current_key}: {msg}"
+            self.finished_err.emit(msg)

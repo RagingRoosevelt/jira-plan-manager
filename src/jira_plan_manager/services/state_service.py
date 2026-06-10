@@ -29,6 +29,60 @@ class StateService:
         for issue in issues:
             self._register(issue)
 
+    def merge_issues(self, issues: list[Issue]) -> int:
+        """Merge imported issues into current state, marking edits as pending.
+
+        Returns the number of issues that were updated.
+        """
+        updated = 0
+        for issue in issues:
+            if issue.key and issue.key in self._issues:
+                existing = self._issues[issue.key]
+                changed = False
+                if issue.summary and issue.summary != existing.summary:
+                    if existing.key not in self._pending:
+                        self._pending[existing.key] = PendingChange(
+                            issue=existing,
+                            change_type=ChangeType.EDITED,
+                            original_fields=copy.deepcopy(existing.fields),
+                            original_summary=existing.summary,
+                        )
+                    existing.summary = issue.summary
+                    changed = True
+                for field_name, value in issue.fields.items():
+                    if value and not self._field_matches(existing.fields.get(field_name), value):
+                        if existing.key not in self._pending:
+                            self._pending[existing.key] = PendingChange(
+                                issue=existing,
+                                change_type=ChangeType.EDITED,
+                                original_fields=copy.deepcopy(existing.fields),
+                                original_summary=existing.summary,
+                            )
+                        existing.fields[field_name] = value
+                        changed = True
+                if changed:
+                    updated += 1
+        return updated
+
+    @staticmethod
+    def _field_matches(existing_value: object, imported_value: object) -> bool:
+        if existing_value == imported_value:
+            return True
+        if isinstance(imported_value, str):
+            if isinstance(existing_value, dict):
+                display = existing_value.get("name", existing_value.get("value", existing_value.get("key", "")))
+                return display == imported_value or str(existing_value) == imported_value
+            if isinstance(existing_value, list):
+                names = [
+                    item.get("name", item.get("value", item.get("key", ""))) if isinstance(item, dict) else str(item)
+                    for item in existing_value
+                ]
+                return ", ".join(names) == imported_value or str(existing_value) == imported_value
+            if existing_value is None or existing_value == [] or existing_value == {}:
+                return imported_value in ("", "None", "[]", "{}")
+            return str(existing_value) == imported_value
+        return False
+
     def _register(self, issue: Issue) -> None:
         self._issues[issue.key] = issue
         for child in issue.children:

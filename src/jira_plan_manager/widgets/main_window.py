@@ -27,6 +27,7 @@ from ..models.config import AppConfig
 from ..services.config_service import ConfigService
 from ..services.import_export_service import ImportExportService
 from ..services.jira_service import JiraService
+from ..services.pending_storage import PendingStorage
 from ..services.state_service import StateService
 from .defaults_dialog import DefaultsDialog
 from .detail_panel import DetailPanel
@@ -46,6 +47,7 @@ class MainWindow(QMainWindow):
         self._config_service = ConfigService()
         self._state = StateService()
         self._import_export = ImportExportService()
+        self._pending_storage = PendingStorage()
         self._jira: JiraService | None = None
         self._config: AppConfig | None = None
 
@@ -68,6 +70,8 @@ class MainWindow(QMainWindow):
         toolbar.addWidget(self._menu_btn)
         toolbar.addWidget(QLabel("Query:"))
         self._query_combo = QComboBox()
+        self._query_combo.setMinimumContentsLength(30)
+        self._query_combo.setSizeAdjustPolicy(QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self._query_combo.currentIndexChanged.connect(self._on_query_changed)
         toolbar.addWidget(self._query_combo)
         self._refresh_btn = QPushButton("Refresh from Jira")
@@ -132,6 +136,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, event) -> None:
         self._save_ui_state()
+        self._pending_storage.save(self._state.pending_changes)
         super().closeEvent(event)
 
     def _load_config(self) -> None:
@@ -224,8 +229,37 @@ class MainWindow(QMainWindow):
         self._refresh_btn.setEnabled(True)
         self._upload_btn.setEnabled(True)
         self._state.load_issues(issues)
+        self._restore_pending_changes()
         self._tree_panel.load_issues(self._state.get_root_issues())
         self._detail_panel.clear()
+
+    def _restore_pending_changes(self) -> None:
+        saved = self._pending_storage.load()
+        if not saved:
+            return
+        from ..models.issue import ChangeType
+        for change in saved:
+            key = change.issue.key
+            if change.change_type == ChangeType.CREATED:
+                if key not in self._state.issues:
+                    parent_key = change.issue.parent_key
+                    if parent_key and parent_key in self._state.issues:
+                        parent = self._state.issues[parent_key]
+                        parent.children.append(change.issue)
+                    self._state.issues[key] = change.issue
+                    self._state._pending[key] = change
+            elif change.change_type == ChangeType.EDITED:
+                if key in self._state.issues:
+                    issue = self._state.issues[key]
+                    issue.summary = change.issue.summary
+                    issue.fields.update(change.issue.fields)
+                    self._state._pending[key] = change
+                    change.issue = issue
+            elif change.change_type == ChangeType.DELETED:
+                if key in self._state.issues:
+                    self._state._pending[key] = change
+                    change.issue = self._state.issues[key]
+        self._pending_storage.save([])
 
     def _on_refresh_error(self, error: str) -> None:
         self._progress.close()
@@ -357,7 +391,7 @@ class MainWindow(QMainWindow):
         if not self._state.has_pending_changes:
             QMessageBox.information(self, "Upload", "No pending changes.")
             return
-        dialog = SyncDialog(self._state.pending_changes, self)
+        dialog = SyncDialog(self._state.pending_changes, self._jira.field_names, self)
         if dialog.exec():
             self._do_upload()
 
@@ -383,6 +417,7 @@ class MainWindow(QMainWindow):
         self._refresh_btn.setEnabled(True)
         self._upload_btn.setEnabled(True)
         self._state.clear_pending()
+        self._pending_storage.save([])
         refreshed, deleted_keys, created_key_map = result
 
         for old_key, new_key in created_key_map.items():
@@ -448,8 +483,7 @@ class MainWindow(QMainWindow):
         )
         if path:
             issues = self._import_export.import_csv(Path(path))
-            self._state.load_issues(issues)
-            self._tree_panel.load_issues(self._state.get_root_issues())
+            self._import_issues(issues)
 
     def _import_xlsx(self) -> None:
         path, _ = QFileDialog.getOpenFileName(
@@ -457,6 +491,21 @@ class MainWindow(QMainWindow):
         )
         if path:
             issues = self._import_export.import_xlsx(Path(path))
+            self._import_issues(issues)
+
+    def _import_issues(self, issues: list) -> None:
+        if self._state.issues:
+            updated = self._state.merge_issues(issues)
+            if updated:
+                self._tree_panel.load_issues(self._state.get_root_issues())
+                QMessageBox.information(
+                    self, "Import", f"Updated {updated} existing issue(s)."
+                )
+            else:
+                QMessageBox.information(
+                    self, "Import", "No changes detected in imported data."
+                )
+        else:
             self._state.load_issues(issues)
             self._tree_panel.load_issues(self._state.get_root_issues())
 

@@ -282,7 +282,23 @@ class JiraService:
         return result["key"]
 
     def update_issue(self, key: str, fields: dict[str, object]) -> None:
-        self._put(f"/issue/{key}", {"fields": fields})
+        formatted = {k: self._format_field_value(k, v) for k, v in fields.items()}
+        self._put(f"/issue/{key}", {"fields": formatted})
+
+    def _format_field_value(self, field_id: str, value: object) -> object:
+        if not isinstance(value, str):
+            return value
+        field_type = self._field_types.get(field_id, "")
+        if field_type == "option":
+            if not value or value in ("None", "null"):
+                return None
+            return {"value": value}
+        if field_type == "array":
+            custom = self._field_custom_types.get(field_id, "")
+            if "option" in custom.lower():
+                items = [v.strip() for v in value.split(",") if v.strip() and v.strip() not in ("None", "null")]
+                return [{"value": v} for v in items]
+        return value
 
     def delete_issue(self, key: str) -> None:
         self._request("DELETE", f"/issue/{key}")

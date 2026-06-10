@@ -68,7 +68,7 @@ class ImportExportService:
         for f in fields:
             value = issue.fields.get(f, "")
             if isinstance(value, dict):
-                value = value.get("name", value.get("key", str(value)))
+                value = value.get("name", value.get("value", value.get("key", str(value))))
             row[f] = value
         rows.append(row)
         for child in issue.children:

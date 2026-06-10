@@ -2,6 +2,21 @@
 
 ## [Unreleased]
 
+### Added
+- **Pending changes persistence** — unsaved edits, creates, and deletes are saved to `~/.jira-plan-manager/pending_changes.yaml` on exit and restored after the next refresh
+- **Import merge mode** — importing CSV/XLSX into a populated tree merges changes into existing issues (marking edits as pending) instead of replacing the tree
+- **Change detail dialog** — double-click a row in the upload confirmation table to see a field-by-field diff (old vs new values, changed fields highlighted in bold green)
+- **Utility scripts** — `format_ac.py` and `move_ac.py` for one-off Jira wiki markup conversion in exported CSVs
+
+### Changed
+- **Field value formatting on upload** — option and multi-option fields are converted to proper Jira API structures (`{"value": "x"}`, `[{"value": "x"}]`) before PUT
+- **Smarter change detection** — field comparison handles Jira's structured values (dicts/lists) vs display strings, avoiding false-positive edits
+- **Upload error messages** — now include which issue key failed and show field display names alongside IDs
+- **Query dropdown width** — combo box uses a minimum content length to prevent truncation
+
+### Dependencies
+- Added `pyyaml >=6.0.3`
+
 ## [0.2.0] — 2026-06-04
 
 ### Added

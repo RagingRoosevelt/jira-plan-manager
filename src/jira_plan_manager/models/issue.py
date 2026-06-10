@@ -35,11 +35,30 @@ class PendingChange:
     def changed_fields(self) -> dict[str, object]:
         if self.change_type != ChangeType.EDITED:
             return {}
-        result = {
-            k: v
-            for k, v in self.issue.fields.items()
-            if self.original_fields.get(k) != v
-        }
+        result = {}
+        for k, v in self.issue.fields.items():
+            original = self.original_fields.get(k)
+            if original == v:
+                continue
+            if not self._values_equivalent(original, v):
+                result[k] = v
         if self.issue.summary != self.original_summary:
             result["summary"] = self.issue.summary
         return result
+
+    @staticmethod
+    def _values_equivalent(original: object, current: object) -> bool:
+        if isinstance(current, str):
+            if isinstance(original, dict):
+                display = original.get("name", original.get("value", original.get("key", "")))
+                return display == current or str(original) == current
+            if isinstance(original, list):
+                names = [
+                    item.get("name", item.get("value", item.get("key", ""))) if isinstance(item, dict) else str(item)
+                    for item in original
+                ]
+                return ", ".join(names) == current or str(original) == current
+            if original is None or original == [] or original == {}:
+                return current in ("", "None", "[]", "{}")
+            return str(original) == current
+        return False
